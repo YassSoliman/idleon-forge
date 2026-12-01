@@ -1,11 +1,13 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6f227d09e9991a64f6d8fbeb1527fa50d56362e7.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { getRawShopItems } from '@parsers/shops';
 import { getRawRefinerySalts } from '@parsers/misc';
 import { getPrinterExclusions } from '@parsers/world-3/printer';
-import { getCrystalCountdownSkills } from '@parsers/talents';
+import { getClassTalentPicker, getCrystalCountdownSkills } from '@parsers/talents';
 import { MINE_CURRENCY_UPGRADE_INDICES } from '@parsers/world-7/minehead';
+import { ORBLET_UPGRADE_KEYS } from '@parsers/class-specific/royalGuardian';
+import { ATOM_KEYS } from '@parsers/world-3/atomCollider';
 import { bellOptions } from '@utility/migrations';
 
 export const baseTrackers = {
@@ -39,14 +41,14 @@ export const baseTrackers = {
           {
             name: 'miniBosses',
             type: 'input',
-            props: { label: 'Bosses threshold', value: 2, minValue: 2 },
+            props: { label: 'Bosses threshold', value: 2, minValue: 1 },
             checked: true
           },
           {
             name: 'bossRespawns',
             type: 'array',
             checked: true,
-            helperText: 'Alert when Dr Defecaus or Baba Yaga is up, based on the Bosses timer. Each boss can be turned off on its own',
+            helperText: 'Alert when Dr Defecaus or Baba Yaga is up, based on the timers. Each boss can be turned off on its own',
             props: { value: { drDefecaus: true, babaYaga: true } }
           },
           { name: 'newCharacters', checked: true },
@@ -116,6 +118,10 @@ export const baseTrackers = {
             helperText: 'Alert when you have compass exalted stamps you haven\'t applied yet'
           }
         ]
+      },
+      statues: {
+        checked: true,
+        options: [{ name: 'readyToUpgrade', checked: true }]
       },
       owl: {
         checked: true,
@@ -275,6 +281,7 @@ export const baseTrackers = {
         checked: true, options: [
           { name: 'flags', checked: true },
           { name: 'buildings', checked: true },
+          { name: 'idleShrines', checked: true },
           {
             name: 'materials', type: 'array', props: { value: getRawRefinerySalts(), type: 'img' },
             checked: true,
@@ -329,6 +336,12 @@ export const baseTrackers = {
           name: 'stampReducer',
           type: 'input',
           props: { label: 'Threshold', value: 90, maxValue: 90, minValue: 0, endAdornment: '%' },
+          checked: true
+        }, {
+          name: 'upgradeable',
+          type: 'array',
+          category: 'Alert when your particles can upgrade these atoms',
+          props: { value: Object.fromEntries(ATOM_KEYS.map((key) => [key, true])) },
           checked: true
         }]
       },
@@ -401,6 +414,13 @@ export const baseTrackers = {
             helperText: 'Alert when Tome ranking nametags are available to claim'
           }
         ]
+      },
+      capeVine: {
+        checked: true,
+        options: [
+          { name: 'capesMissing', checked: true },
+          { name: 'goldenVine', checked: true }
+        ]
       }
     },
     'World 5': {
@@ -414,19 +434,26 @@ export const baseTrackers = {
             props: { label: 'Hours threshold', value: 1, minValue: 1 },
             checked: true
           },
-          { name: 'shovel', type: 'input', props: { label: 'Hours threshold', value: 1, minValue: 1 }, checked: true }
+          { name: 'shovel', type: 'input', props: { label: 'Hours threshold', value: 1, minValue: 1 }, checked: true },
+          { name: 'bogLog', checked: true },
+          {
+            name: 'snail',
+            type: 'input',
+            props: { label: 'Success chance threshold', value: 90, minValue: 1, maxValue: 100 },
+            checked: true
+          }
         ]
       },
       sailing: {
         checked: true,
         options: [
           { name: 'captains', checked: true },
-          { name: 'chests', checked: true },
           {
             name: 'alwaysAlertEnderCaptains',
             checked: false,
-            helperText: 'Alert on every Ender captain in the shop, even when all your captains are already Ender and its stats are not higher'
-          }
+            helperText: 'Alert on every Ender captain in the shop, even when all your captains are already Ender and its stats are not higher. Works without Better captain in the shop'
+          },
+          { name: 'chests', checked: true }
         ]
       },
       hole: {
@@ -441,10 +468,10 @@ export const baseTrackers = {
           { name: 'evertree', checked: true },
           { name: 'bottomlessTrench', checked: true },
           {
-            name: 'bravery',
+            name: 'braveryPercent',
             checked: true,
             type: 'input',
-            props: { label: 'Reward multi threshold', value: 1, minValue: 1, helperText: '' }
+            props: { label: 'Max linear multi threshold', value: 0, minValue: 0, maxValue: 100, helperText: '%' }
           },
           ...bellOptions,
           {
@@ -455,18 +482,19 @@ export const baseTrackers = {
           },
           { name: 'theHive', checked: true },
           { name: 'grotto', checked: true },
+          { name: 'gambit', checked: true },
           {
-            name: 'justice',
+            name: 'justicePercent',
             checked: true,
             type: 'input',
-            props: { label: 'Reward multi threshold', value: 1, minValue: 1, helperText: '' }
+            props: { label: 'Max linear multi threshold', value: 0, minValue: 0, maxValue: 100, helperText: '%' }
           },
           { name: 'villagersLevelUp', checked: true },
           {
-            name: 'wisdom',
+            name: 'wisdomPercent',
             checked: true,
             type: 'input',
-            props: { label: 'Reward multi threshold', value: 1, minValue: 1, helperText: '' }
+            props: { label: 'Max linear multi threshold', value: 0, minValue: 0, maxValue: 100, helperText: '%' }
           },
           {
             name: 'jars',
@@ -542,7 +570,13 @@ export const baseTrackers = {
             props: { label: 'Bean trade value', value: 1, minValue: 1, helperText: '' },
             checked: false
           },
-          { name: 'exoticPurchases', checked: true }
+          { name: 'exoticPurchases', checked: true },
+          {
+            name: 'rankPoints',
+            type: 'input',
+            props: { label: 'Points Threshold', value: 1, minValue: 1, helperText: '' },
+            checked: true
+          }
         ]
       },
       summoning: {
@@ -554,7 +588,15 @@ export const baseTrackers = {
             type: 'input',
             props: { label: 'Threshold', value: 10, minValue: 0, helperText: '' }
           },
-          { name: 'battleAttempts', checked: true }
+          { name: 'battleAttempts', checked: true },
+          {
+            name: 'familiarExp',
+            checked: true,
+            type: 'input',
+            props: { label: 'Hours', value: 24, minValue: 1, helperText: '' }
+          },
+          { name: 'familiarLevelUp', checked: false },
+          { name: 'doublers', checked: true }
         ]
       },
       etc: {
@@ -563,9 +605,9 @@ export const baseTrackers = {
           {
             name: 'emperor',
             type: 'input',
-            props: { label: 'Attempts', value: 20 },
+            props: { label: 'Attempts', value: 19 },
             checked: true,
-            helperText: 'Alerts at this number, or at your attempt cap if it\'s lower'
+            helperText: 'Alerts at this number, or earlier if your next daily refill would be lost'
           }
         ]
       }
@@ -611,7 +653,7 @@ export const baseTrackers = {
             type: 'input',
             props: { label: 'Hours to empty within', value: 24, minValue: 1 },
             checked: true,
-            helperText: 'Alert when an outpost has more Workers than it needs to empty its resource within this many hours. Workers only add collection rate, so the spare ones could be Traders or Surveyors and earn rank EXP instead'
+            helperText: 'Alert when an outpost has more Workers than it needs to empty its resource within this many hours. Workers only add collection rate, so the spare ones could be Traders or Surveyors and earn rank EXP instead. Also lists outposts whose resources are all empty with nothing better in range: all their Workers are spare'
           },
           {
             name: 'overkillBeforeReset',
@@ -624,14 +666,14 @@ export const baseTrackers = {
             helperText: 'Alert when an outpost needs more Workers to empty its resource before the daily reset, and has Traders or Surveyors that could become them. A resource only restocks and gains a level if it is already empty when the reset lands. Uses the hours above instead when that alert measures against them'
           },
           {
-            name: 'strandedWorkers',
-            checked: true,
-            helperText: 'Alert when an outpost\'s resources are all empty and nothing better is in range, while Workers are still assigned to it. They add collection rate to a resource that has none left, so Traders or Surveyors would earn rank EXP instead'
-          },
-          {
             name: 'idleGuards',
             checked: true,
-            helperText: 'Alert when an outpost has Guards whose range it does not need. Guards only add range, so they could be Traders or Surveyors and earn rank EXP instead. Also lists Guards that only reach an empty resource: swapping them drops that connection, so rewire it after the daily reset'
+            helperText: 'Alert when an outpost has Guards whose range it does not need. Guards only add range, so they could be Traders or Surveyors and earn rank EXP instead'
+          },
+          {
+            name: 'parkedGuards',
+            checked: false,
+            helperText: 'Alert when an outpost has Guards that only reach an empty resource, so they could be Traders or Surveyors until the daily reset. Swapping them drops that connection, so it has to be rewired after every reset'
           },
           {
             name: 'sharedNodes',
@@ -679,6 +721,13 @@ export const baseTrackers = {
             name: 'restockLocked',
             checked: true,
             helperText: 'Alert until you buy Resource Replenish in the armory, the one-time upgrade that refills empty resources every day. It goes away once bought'
+          },
+          {
+            name: 'orbletMarket',
+            type: 'array',
+            category: 'Alert when your Orblets can buy these Orblet Market upgrades',
+            props: { value: Object.fromEntries(ORBLET_UPGRADE_KEYS.map((key) => [key, true])) },
+            checked: true
           }
         ]
       },
@@ -692,6 +741,18 @@ export const baseTrackers = {
           { name: 'pageReads', checked: true },
           {
             name: 'fullStaminaCharacters',
+            type: 'input',
+            props: { label: 'Characters threshold', value: 1, minValue: 1 },
+            checked: true
+          },
+          {
+            name: 'staminaPercent',
+            type: 'input',
+            props: { label: 'Stamina %', value: 50, minValue: 1, maxValue: 100 },
+            checked: false
+          },
+          {
+            name: 'staminaPercentCharacters',
             type: 'input',
             props: { label: 'Characters threshold', value: 1, minValue: 1 },
             checked: true
@@ -750,7 +811,8 @@ export const baseTrackers = {
             props: { label: 'Insight level threshold', value: 3, minValue: 1 },
             checked: true
           },
-          { name: 'observationRollsLeft', checked: true }
+          { name: 'observationRollsLeft', checked: true },
+          { name: 'unspentGridPoints', checked: true }
         ]
       },
       sushiStation: {
@@ -769,7 +831,13 @@ export const baseTrackers = {
       jellyOperator: {
         checked: true,
         options: [
-          { name: 'operationsLeft', checked: true, helperText: 'Alert when you have Jelly operations left for today' },
+          {
+            name: 'operationsLeft',
+            type: 'input',
+            checked: true,
+            helperText: 'Alert when you have at least this many Jelly operations left for today',
+            props: { label: 'Min operations', value: 1, minValue: 1, helperText: '' }
+          },
           { name: 'slotsToBuy', checked: true, helperText: 'Alert when you can unlock more Jelly slots' },
           { name: 'emptySlots', checked: true, helperText: 'Alert when open Jelly slots have no cell on them' },
           { name: 'virusesUnplaced', checked: true, helperText: 'Alert when you can place more Viruses' }
@@ -780,15 +848,57 @@ export const baseTrackers = {
         options: [
           { name: 'claimableMissions', checked: true, helperText: 'Alert when a Menagerie mission is ready to claim' },
           { name: 'affordableUnlocks', checked: true, helperText: 'Alert when you can afford a Menagerie unlock' },
+          { name: 'lumiBoost', checked: true, helperText: 'Alert when you can afford the Lumi/hr boost' },
+          { name: 'missionBoost', checked: true, helperText: 'Alert when you can afford the extra missions boost' },
           {
             name: 'affordableBoosts',
             checked: false,
             helperText: 'Alert when you can afford a Menagerie boost level'
           },
           {
-            name: 'unusedDoublers',
+            name: 'pinkJelly',
+            type: 'input',
             checked: true,
-            helperText: 'Alert when you have doublers, Black Stars, Organic Labels or Omnijade left to place'
+            helperText: 'Alert when you can afford a Pink jelly upgrade with your coins',
+            props: { label: 'Max coin spend', value: 25, minValue: 1, maxValue: 100, endAdornment: '%', helperText: '' }
+          },
+          {
+            name: 'blueJelly',
+            type: 'input',
+            checked: true,
+            helperText: 'Alert when you have at least this many ladles to give the Blue jelly',
+            props: { label: 'Min ladles', value: 1, minValue: 1, helperText: '' }
+          },
+          {
+            name: 'redJelly',
+            type: 'input',
+            checked: true,
+            helperText: 'Alert when the Red jelly reading multi reaches this value',
+            props: { label: 'Reading multi', value: 1, minValue: 1, endAdornment: 'x', helperText: '' }
+          },
+          {
+            name: 'silverJelly',
+            type: 'array',
+            checked: true,
+            helperText: 'Alert when you can afford a Silver jelly upgrade with Obol Fragments',
+            props: { value: { 'Obol MISC multi': true, 'Fragments per auto trash': true } }
+          },
+          { name: 'yellowJelly', checked: true, helperText: 'Alert when a Yellow jelly construction purchase is ready' },
+          {
+            name: 'unusedDoublers',
+            type: 'array',
+            checked: true,
+            helperText: 'Alert when you have doublers, Black Stars, Organic Labels or Omnijade left to place',
+            props: {
+              value: {
+                blackStars: true,
+                organicLabels: true,
+                minehead: true,
+                sushi: true,
+                jellyOperator: true,
+                omnijade: true
+              }
+            }
           }
         ]
       },
@@ -831,7 +941,10 @@ export const baseTrackers = {
     },
     worship: {
       checked: true,
-      options: [{ name: 'unendingEnergy', checked: true }, { name: 'chargeOverdue', checked: true }]
+      options: [{ name: 'unendingEnergy', checked: true }, { name: 'ruckSack', checked: true }, {
+        name: 'chargeOverdue',
+        checked: true
+      }]
     },
     traps: {
       checked: true,
@@ -872,6 +985,8 @@ export const baseTrackers = {
     },
     tools: { checked: true, options: [] },
     divinityStyle: { checked: true, options: [] },
+    divinityLink: { checked: true, options: [] },
+    rightHand: { checked: true, options: [] },
     talents: {
       checked: true,
       options: [{
@@ -905,6 +1020,11 @@ export const baseTrackers = {
         name: 'libraryUpgradableTalents',
         checked: false,
         helperText: 'Alert when a maxed class talent could still be raised by a Talent Book Library book'
+      }, {
+        name: 'ignoredTalents',
+        type: 'array',
+        checked: true,
+        props: { ...getClassTalentPicker(), type: 'search' }
       }]
     },
     equipment: {
@@ -956,6 +1076,7 @@ export const baseTrackers = {
       weekly: { checked: true, options: [] },
       serverWeekly: { checked: true, options: [] },
       companions: { checked: true, options: [] },
+      crystalIsland: { checked: false, options: [] },
       syphonCharge: { checked: true, options: [] },
       closestFullWorship: { checked: true, options: [] },
       dungeonHappyHour: { checked: true, options: [] },
@@ -964,7 +1085,25 @@ export const baseTrackers = {
     },
     Etc: {
       library: { checked: true, options: [] },
-      minibosses: { checked: true, options: [] },
+      minibosses: {
+        checked: true,
+        options: [{
+          name: 'bosses',
+          type: 'array',
+          props: {
+            value: {
+              drDefecaus: true,
+              babaYaga: true,
+              dilapidatedSlush: true,
+              mutatedMush: true,
+              domeoMagmus: true,
+              dementedSpiritlord: true
+            }
+          },
+          checked: true,
+          helperText: 'Only the selected bosses are shown'
+        }]
+      },
       bonusTimeLeft: { checked: true, options: [] },
       meritocracyTimeLeft: { checked: true, options: [] }
     },
@@ -1017,7 +1156,8 @@ export const baseTrackers = {
       sushiFuelFull: { checked: true, options: [] },
       observationInsight: { checked: true, options: [] },
       royalNodeCap: { checked: true, options: [] },
-      overstim: { checked: true, options: [] }
+      overstim: { checked: true, options: [] },
+      yellowJelly: { checked: true, options: [] }
     }
   }
 }

@@ -1,4 +1,4 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6f227d09e9991a64f6d8fbeb1527fa50d56362e7.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 // Extracts each page's <NextSeo> title/description into data/page-seo.js.
@@ -64,6 +64,11 @@ const OVERRIDES = {
   // One route pattern, one page per class and one per published build. Each supplies its real
   // title and description through static props, which _app prefers over this map; these are the
   // fallback only.
+  // /statistics and one page per class from one route; each passes its own title through static props.
+  '/statistics/[[...classSlug]]': {
+    title: 'Statistics | Idleon Toolbox',
+    description: 'What Legends of Idleon players choose, by total level and class, counted from uploaded profiles.'
+  },
   '/tools/builds/[slug]': {
     title: 'Idleon Builds by Class | Idleon Toolbox',
     description: 'Community builds for every Legends of Idleon class and subclass.'

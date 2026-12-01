@@ -1,10 +1,10 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6f227d09e9991a64f6d8fbeb1527fa50d56362e7.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { holesInfo } from '@website-data';
 import { getCosmoBonus, getMeasurementBonus, getStudyBonus } from '@parsers/world-5/hole';
 import { getSchematicBonus } from '@parsers/world-5/caverns/the-well';
-import { fillArrayToLength, MAX_CHARACTERS, notateNumber } from '@utility/helpers';
+import { fillArrayToLength, gameFill, MAX_CHARACTERS, notateNumber } from '@utility/helpers';
 import { getWinnerBonus } from '@parsers/world-6/summoning';
 import { getJarBonus } from '@parsers/world-5/caverns/the-jars';
 import { getArcadeBonus } from '@parsers/world-2/arcade';
@@ -37,7 +37,8 @@ export const getBravery = (holesObject: any, accountData: any) => {
   const min = getBraveryMinDamage(holesObject, accountData);
   const max = getBraveryMaxDamage(holesObject, accountData);
   const rewardMulti = getMonumentMultiReward(holesObject, 0, accountData) || 0;
-  const timeForNextFight = 72E3 * (1 - rewardMulti);
+  const maxLinearMulti = getMonumentMaxLinearMulti(holesObject, 0, accountData);
+  const timeForNextFight = getMonumentTimeToReady(holesObject, 0, accountData);
   const opalChance = Math.min(0.5, Math.pow(0.5, holesObject?.opalsPerCavern?.[3])
     * (1 + getMonumentBonus({ holesObject, t: 0, i: 5 }) / 100));
   const ownedSwords = Math.round(Math.min(9, 3 + (2 * getMonumentHourBonus({ holesObject, t: 0, i: 1 })
@@ -64,7 +65,7 @@ export const getBravery = (holesObject: any, accountData: any) => {
       const capMultiplier = index === 9 ? selfMultiplier : multiplier;
       const effectiveCap = isSoftCap ? scalingValue * capMultiplier : null;
       return {
-        description: description.replace(/_/g, ' ').replace(/\|/g, ' ').replace('{', Math.round(bonus)).replace('}', notateNumber(1 + bonus / 100, 'MultiplierInfo')),
+        description: description.replace(/_/g, ' ').replace(/\|/g, ' ').replace('{', Math.round(bonus)).replace('}', gameFill(1 + bonus / 100, 'MultiplierInfo')),
         level,
         bonus,
         scalingValue,
@@ -97,6 +98,7 @@ export const getBravery = (holesObject: any, accountData: any) => {
     nextHourBreakpoint,
     timeForNextFight,
     rewardMulti,
+    maxLinearMulti,
     afkPercent,
     monumentAfkReq: getMonumentAfkReq(afkPercent?.value, nextHourBreakpoint?.hours, hours, afkPercent?.multi)
   };
@@ -180,13 +182,25 @@ export const getMonumentMaxLinearTime = (holesObject: any, t: any, accountData: 
       (10 * superbitBonus + legendTalentBonus / 24)));
 }
 
+const getMonumentRewardBonus = (accountData: any) => (1 + getMeritocracyBonus(accountData, 7) / 100)
+  * (1 + getLegendTalentBonus(accountData, 27) / 100);
+
+export const getMonumentMaxLinearMulti = (holesObject: any, t: any, accountData: any) =>
+  getMonumentMaxLinearTime(holesObject, t, accountData) / 72e3 * getMonumentRewardBonus(accountData);
+
 export const getMonumentMultiReward = (holesObject: any, t: any, accountData: any) => {
   const maxLinearTime = getMonumentMaxLinearTime(holesObject, t, accountData)
 
   return (Math.min(holesObject?.extraCalculations?.[Math.round(11 + t)], maxLinearTime) / 72e3
     + (Math.pow(1 + Math.max(0, holesObject?.extraCalculations?.[Math.round(11 + t)] - maxLinearTime) / 72e3, 0.3) - 1))
-    * (1 + getMeritocracyBonus(accountData, 7) / 100)
-    * (1 + getLegendTalentBonus(accountData, 27) / 100);
+    * getMonumentRewardBonus(accountData);
+}
+
+// Seconds until the reward multi reaches 1x, at the bonuses active now. The game's own line ignores them (it counts the
+// gap at the 1x rate), so it shows a longer wait.
+export const getMonumentTimeToReady = (holesObject: any, t: any, accountData: any) => {
+  const elapsed = holesObject?.extraCalculations?.[Math.round(11 + t)] || 0;
+  return 72e3 / getMonumentRewardBonus(accountData) - elapsed;
 }
 
 const getBraveryMinDamage = (holesObject: any, accountData: any) => {
@@ -225,7 +239,7 @@ export const applyMonumentFountain = (base: number, holesObject: any, t: any) =>
 
 // 'MonumentROGbonuses' == e
 export const getMonumentBonus = ({ holesObject, t, i }: any): number => {
-  // Monument-multi upgrade itself (i = 9) only gets the fountain factor — adding
+  // Monument-multi upgrade itself (i = 9) only gets the fountain factor: adding
   // cosmo or its own i=9 contribution would be self-referential.
   const finalResult = i === 9
     ? applyMonumentFountain(1, holesObject, t)
