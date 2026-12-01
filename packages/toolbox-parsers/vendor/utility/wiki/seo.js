@@ -1,4 +1,4 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6f227d09e9991a64f6d8fbeb1527fa50d56362e7.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 // Per-entity title and description for the routed wiki pages. One exported page per entity means
@@ -119,7 +119,14 @@ const plural = (kind) => KIND_PLURALS[kind] || kind;
 
 export const listingTitle = (kind) => `${plural(kind)} | Idleon Toolbox`;
 
-export const listingDescription = (kind, rows) => `Every one of the ${rows.toLocaleString('en-US')} ${plural(kind).toLowerCase()} in Legends of Idleon, and what each one connects to.`;
+// A kind people search by what its list shows says so.
+const LISTING_SHOWS = { observation: 'location, research level needed and EXP of each one' };
+
+export const listingDescription = (kind, rows) => {
+  const listed = `${rows.toLocaleString('en-US')} ${plural(kind).toLowerCase()} in Legends of Idleon`;
+  const shows = LISTING_SHOWS[kind];
+  return shows ? `All ${listed}: ${shows}.` : `Every one of the ${listed}, and what each one connects to.`;
+};
 
 // The group rides along because Minehead, Sushi Station and Royal Armory are already page titles.
 export const systemTitle = (system) => `${system.label} (${system.group}) | Idleon Toolbox`;

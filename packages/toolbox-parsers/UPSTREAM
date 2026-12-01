@@ -1,6 +1,6 @@
 repo=https://github.com/YassSoliman/IdleonToolbox
-commit=6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1
-commitDate=2026-10-17
-toolboxVersion=3.3.96
-gameVersion=2.3.540
-dataDigest=32c7a6c041b2bd9f0f5acffb4e363ac890c1201a1f8b11c734b0f06b51d3f44b
+commit=6f227d09e9991a64f6d8fbeb1527fa50d56362e7
+commitDate=2026-11-30
+toolboxVersion=4.0.20
+gameVersion=2.3.561
+dataDigest=8ed01b48540142b6f187a8a223d57648248e022ee633f78614739a9c5adde741

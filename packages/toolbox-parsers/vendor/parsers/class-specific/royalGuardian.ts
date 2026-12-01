@@ -1,7 +1,7 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6f227d09e9991a64f6d8fbeb1527fa50d56362e7.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
-import { commaNotation, lavaLog, notateNumber, tryToParse } from '@utility/helpers';
+import { commaNotation, gameFill, lavaLog, tryToParse } from '@utility/helpers';
 import {
   armoryUpgrades as armoryUpgradesCatalog,
   items,
@@ -51,6 +51,8 @@ const ROYAL_STATUE_FIRST_ODDS: number[] = gameTables.royalStatueFirstOdds;
 
 // game: "RoyalG:SF_maxLV" Math.round(3 + Math.min(1, MenagerieStuff("UnlockOwned", 17, 0)))
 const getStatueFlairMaxLevel = (account: any): number => Math.round(3 + Math.min(1, isMenagerieUnlockOwned(account, 17) ? 1 : 0));
+// The highest SF_maxLV can reach (the Menagerie unlock owned), so the marble totals can price it before it is bought.
+export const STATUE_FLAIR_LEVEL_CAP = 4;
 
 // game: "ResNodes_LVUPbon" - a flat 25% collection rate per node level. CollectAll applies it per
 // node, on top of the outpost's own OutpostResourceRate.
@@ -88,6 +90,12 @@ export const OUTPOST_RANK_NAMES = ['Trade', 'Intel', 'Command', 'Military', 'Pur
 export const ROYAL_UNIT_NAMES = ['Worker', 'Trader', 'Guard', 'Surveyor'];
 const UNIT_CHAR_OFFSET = 2;
 const UNIT_SLOTS_MAX = 9;
+
+// game: "OutpostUnitSlots" - Expanded Barracks adds a unit slot per level up to 7 slots (Lv 6 since 2.3.561)
+const getOutpostUnitSlots = (expandedBarracks: number) => Math.min(UNIT_SLOTS_MAX, Math.min(7, 1 + expandedBarracks));
+// The Expanded Barracks factor of "OutpostResourceRate": +10% per level past the last unit slot, capped at 5x
+const getBarracksResourceMulti = (expandedBarracks: number) =>
+  Math.min(5, 1 + (10 * Math.max(0, Math.round(expandedBarracks - 6))) / 100);
 
 // game: the "Upgrade Outpost" panel draws these three in this order, priced by "OutpostCost".
 export const OUTPOST_UPGRADE_NAMES = ['Expanded Barracks', 'Advanced Logistics', 'Greater Education'];
@@ -207,6 +215,8 @@ export interface RoyalStatue {
   upgradeOdds: number;
   cost: number;
   costItem: string;
+  owned: number;
+  marbleName?: string;
   named: boolean;
 }
 
@@ -227,9 +237,11 @@ export interface StatueFlairMarbleTotal {
   costItem: string;
   name: string;
   owned: number;
+  // Statues still below their current max level.
   statuesLeft: number;
   // Cumulative: tiers[t] is the marble to bring every statue of this marble up to level t + 1 from
   // where it is now, so the last tier is everything left and a tier all statues passed is 0.
+  // Runs to STATUE_FLAIR_LEVEL_CAP even while the max is lower, so a locked level is priced too.
   tiers: number[];
 }
 
@@ -242,6 +254,10 @@ export interface OrbletUpgrade {
   bonus: number;
   bonusPerLevel: number;
   cost: number;
+  // Every level left to the max; 0 for GLORIFICATION, which has no levels to buy.
+  costToMax: number;
+  // GLORIFICATION only: the outposts it can still glorify and the average Orblets for all of them.
+  glorification: { outpostsLeft: number; averageCost: number } | null;
   maxed: boolean;
 }
 
@@ -450,6 +466,9 @@ const toNum = (value: any): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+// game: TomeQTY[118] sums Math.max(0, RoyalG[0][t]) over every saved statue level
+export const getTotalStatueLevels = (statueLevels: any) => (statueLevels ?? []).reduce((sum: number, level: any) => sum + Math.max(0, Number(level) || 0), 0);
+
 // game: "OutpostEXPformula" - i is the bar type, t the rank being tested.
 export const getOutpostExpFormula = (rank: number, type: number): number => {
   if (type === 4) return 1e5 * Math.pow(10, rank);
@@ -489,28 +508,48 @@ export const getOutpostKillsReq = (mapIndex: number): number => {
 const getResourceNodeMax = (nodeIndex: number, baseMaxQuantity: number, nodeLevel: number): number =>
   5 * baseMaxQuantity * Math.pow(1.5, nodeLevel) * Math.pow(5, Math.floor(nodeIndex / RESOURCE_NODES_PER_WORLD));
 
+// The dashboard's per-upgrade toggle key: "FULL_CLEAR" -> "fullClear", which its chips print as "Full Clear".
+export const orbletUpgradeKey = (name: string): string => `${name ?? ''}`.toLowerCase()
+  .replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+export const ORBLET_UPGRADE_KEYS: string[] = liveEntries<any>(orbletMarketCatalog as any[])
+  .map(({ entry }) => orbletUpgradeKey(entry?.name));
+
+const GLORIFICATION_INDEX = 4;
+const GLORIFICATION_CHANCE = 0.1;
+const GLORIFICATION_LINE = '10%_chance_to_Glorify_the_current_Outpost';
+
+// game: "OrbletMarketCost" - the floor only applies below 1e6.
+const getOrbletCost = (entry: any, level: number): number => {
+  const cost = level + toNum(entry?.baseCost) * Math.pow(toNum(entry?.costScaling), level);
+  return cost < 1e6 ? Math.floor(cost) : cost;
+};
+
+const getOrbletCostToMax = (entry: any, level: number, maxLevel: number): number => {
+  let total = 0;
+  for (let next = level; next < maxLevel; next++) total += getOrbletCost(entry, next);
+  return total;
+};
+
 // split/join, not regex .replace(): the replacement string can itself legitimately contain "$"
 // (see below), and String.replace treats "$" specially in its REPLACEMENT argument ($&, $1...),
 // which would corrupt exactly that value. Same fix already used in world-7/research.ts.
 const replaceToken = (str: string, placeholder: string, value: string): string => str.split(placeholder).join(value);
 
-// Strips the game's own "roughly equal" marker that NotateNumber('MultiplierInfo') sometimes
-// embeds (game: y.replace(str, "#", "")); this port never emits '#', so this is a defensive no-op.
-const stripApprox = (str: string): string => replaceToken(str, '#', '');
+// The { and } fills of a royal sentence, shared with the Armory's Next level row
+export const formatRoyalBonus = (bonus: number): string => gameFill(bonus, bonus >= 1e9 ? 'Big' : 'Comma');
+export const formatRoyalMulti = (bonus: number, multiplierInfo?: boolean): string => {
+  if (bonus >= 1e9) return gameFill(1 + bonus / 100, multiplierInfo ? 'MultiplierInfo' : 'Big');
+  // The game floors } from a bonus of 1e3 up; below 1M it shows its decimals by the site's rule
+  return 1 + bonus / 100 < 1e6 || multiplierInfo
+    ? gameFill(1 + bonus / 100, 'MultiplierInfo')
+    : commaNotation(Math.floor(1 + bonus / 100));
+};
 
-const applyBonusTokens = (description: string, bonus: number, dollarValue?: string | null): string => {
+const applyBonusTokens = (description: string, bonus: number, dollarValue?: string | null, multiplierInfo?: boolean): string => {
   if (typeof description !== 'string') return '';
   let result = description;
-  if (bonus >= 1e9) {
-    result = replaceToken(result, '{', String(notateNumber(bonus, 'Big')));
-    result = replaceToken(result, '}', String(notateNumber(1 + bonus / 100, 'Big')));
-  } else {
-    const multiplier = bonus < 1e3
-      ? notateNumber(1 + bonus / 100, 'MultiplierInfo')
-      : commaNotation(Math.floor(1 + bonus / 100));
-    result = replaceToken(result, '{', String(commaNotation(bonus)));
-    result = replaceToken(result, '}', String(multiplier));
-  }
+  result = replaceToken(result, '{', formatRoyalBonus(bonus));
+  result = replaceToken(result, '}', formatRoyalMulti(bonus, multiplierInfo));
   // Unlike { and }, "$" is not a generic "second bonus" token here (contrast world-7/research.ts):
   // the game's own armory tooltip renderer (MenuType2 == 106 draw loop) hand-picks a different
   // value per upgrade id instead of a shared formula. See resolveArmoryDollarToken. A null/undefined
@@ -519,7 +558,8 @@ const applyBonusTokens = (description: string, bonus: number, dollarValue?: stri
   if (dollarValue != null) {
     result = replaceToken(result, '$', dollarValue);
   }
-  return result;
+  // "@" is the game's line break.
+  return replaceToken(result, '@', '\n');
 };
 
 // What the kingdom banks per hour, per resource index: RG income is passive, so the armory Upgrade
@@ -687,11 +727,11 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
 
   // Also moved ahead of `upgrades`: several "$" tokens read the OTHER catalog's own bonus (orblet
   // market), so it has to exist before the armory map runs rather than after it.
+  const outpostsToGlorify = outposts.filter(({ boosted }) => !boosted).length;
   const orbletUpgrades: OrbletUpgrade[] = liveEntries<any>(orbletMarketCatalog as any[]).map(({ entry, index }) => {
+    const isGlorification = index === GLORIFICATION_INDEX;
     const level = toNum(orbletLevels?.[index]);
     const bonus = Math.floor(toNum(entry?.bonusPerLevel) * level);
-    // game: "OrbletMarketCost" - the floor only applies below 1e6.
-    const rawCost = level + toNum(entry?.baseCost) * Math.pow(toNum(entry?.costScaling), level);
     const maxLevel = toNum(entry?.maxLevel);
     return {
       ...entry,
@@ -700,13 +740,17 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
       maxLevel,
       bonus,
       bonusPerLevel: toNum(entry?.bonusPerLevel),
-      cost: rawCost < 1e6 ? Math.floor(rawCost) : rawCost,
-      maxed: maxLevel > 0 && level >= maxLevel,
-      // game: for GLORIFICATION (index 4) this "$" is overwritten with one of three strings that
-      // describe the CURRENT map's own outpost (no outpost / not glorified / glorified) - there is
-      // no account-wide value to substitute, so it is deliberately left unresolved (see task D9
-      // report). Every other orblet description's placeholders are the shared {/} bonus pair only.
-      description: applyBonusTokens(entry?.description, bonus)
+      cost: getOrbletCost(entry, level),
+      costToMax: isGlorification ? 0 : getOrbletCostToMax(entry, level, maxLevel),
+      // game: every attempt sets the level to 1, so from the second on it costs the level 1 price.
+      glorification: isGlorification
+        ? { outpostsLeft: outpostsToGlorify, averageCost: outpostsToGlorify * getOrbletCost(entry, 1) / GLORIFICATION_CHANCE }
+        : null,
+      maxed: isGlorification ? outposts.length > 0 && outpostsToGlorify === 0 : maxLevel > 0 && level >= maxLevel,
+      // game: for GLORIFICATION (index 4) this "$" is overwritten with one of three strings about the CURRENT map's own
+      // outpost (no outpost / not glorified / glorified): the line that says what the upgrade does stands for them. Every
+      // other orblet description's placeholders are the shared {/} bonus pair only.
+      description: applyBonusTokens(entry?.description, bonus, isGlorification ? GLORIFICATION_LINE : null)
     };
   });
   const orbletBonus = (index: number): number => orbletUpgrades.find((u) => u.index === index)?.bonus ?? 0;
@@ -743,11 +787,9 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     * (1 + getJellyBonus(account, 2) / 100);
   const militiaClearRate = 4000 * (1 + armoryBonus(23) / 100) * xtraClearKillz; // game: "UnitSpecEffect"(4)
 
-  // game: "BarExpRate" - EXP/hr into one rank bar of one outpost. The purity term still looks
-  // wrong and still is deliberate: the game passes the RANK TYPE to isMapPurified, which takes a
-  // MAP, so it reads maps 0-4 rather than the outpost's own. Replicated so the site matches what
-  // the game prints. The Glorified 2x used to be dead here (it doubled rBarXPdn, which
-  // BarExpRate_Base then reassigned); 2.3.527 moved it onto rBarXPdn2 so it now applies.
+  // game: "BarExpRate" - EXP/hr into one rank bar of one outpost. The Glorified 2x used to be
+  // dead here (it doubled rBarXPdn, which BarExpRate_Base then reassigned); 2.3.527 moved it onto
+  // rBarXPdn2 so it now applies.
   const getBarExpRate = (rankType: number, mapIndex: number): number => {
     const intelRank = getOutpostExpRank(rawMaps?.[mapIndex], 1);
     const glorified = toNum(rawMaps?.[mapIndex]?.[12]) >= 1 ? 2 : 1;
@@ -758,7 +800,7 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     return getBarExpRateBase(rankType)
       * greaterEducation
       * glorified
-      * (1 + (200 * isMapPurified(rawMaps?.[rankType])) / 100)
+      * (1 + (200 * isMapPurified(rawMaps?.[mapIndex])) / 100)
       * (1 + (intelRank * armoryBonus(72)) / 100)
       * (1 + (supportBonus * (supportCounts.get(mapIndex) ?? 0)) / 100)
       * (1 + getJellyBonus(account, 1) / 100);
@@ -817,7 +859,9 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
   // nothing by the 99th. The armory shelf 41 text quotes the unboosted chance, so both are kept.
   const marblesDropped = toNum(raw?.[3]?.[5]);
   const marbleEarlyBoost = Math.max(1, 100 - marblesDropped);
-  const marbleDropChanceEffective = marbleDropChance.map((chance) => Math.min(1, chance * marbleEarlyBoost));
+  // game: no marble drops at all until the Royal Marble shelf (armory 41) has a level (1 <= RoyalG[2][41])
+  const marbleShelfBought = toNum(armoryLevels?.[41]) >= 1;
+  const marbleDropChanceEffective = marbleDropChance.map((chance) => (marbleShelfBought ? Math.min(1, chance * marbleEarlyBoost) : 0));
 
   // game: the Royal Armory list (N.js MenuType2 == 106 draw loop) overwrites the raw "$" in
   // CustomLists.ArmoryUpg[id][9] with a value it hand-picks per shelf id - there is no shared
@@ -832,45 +876,45 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
         return String(Math.round(100 * (1 + purifyMulti / 100)) / 100);
       }
       case 17: // Peacetime_Milita - exactly half the Military Rank unit's own EXP rate
-        return String(notateNumber(getBarExpRateBase(3) / 2, 'Small'));
+        return gameFill(getBarExpRateBase(3) / 2, 'Small');
       case 41: // Royal_Marble - game: commaNotation(1 / MarbleDrop(0, 0)), so the world 1 chance
-        return commaNotation(1 / marbleDropChance[0]);
+        return gameFill(1 / marbleDropChance[0], 'Comma', { whole: true });
       case 18: // Global_Decree_-_RG
-        return commaNotation(totalStatz[0] * armoryBonus(18));
+        return gameFill(totalStatz[0] * armoryBonus(18), 'Comma');
       case 19: // Wonderful_Workers - game: "UnitSpecEffect"(0)
-        return commaNotation(50 + armoryBonus(19));
+        return gameFill(50 + armoryBonus(19), 'Comma');
       case 21: // Great_Guards - game: "UnitSpecEffect"(2)
-        return commaNotation(25 + armoryBonus(21));
+        return gameFill(25 + armoryBonus(21), 'Comma');
       case 20: case 22: case 24: case 25: case 26: {
         const rankType = RANK_TYPE_ARMORY_ID.indexOf(index);
-        return stripApprox(String(notateNumber(getBarExpRateBase(rankType), 'MultiplierInfo')));
+        return gameFill(getBarExpRateBase(rankType), 'MultiplierInfo');
       }
       case 23: // Mighty_Militia
-        return commaNotation(militiaClearRate);
+        return gameFill(militiaClearRate, 'Comma');
       case 37: // Parchment_of_Enchantment
-        return commaNotation(1 / parchmentDropChance);
+        return gameFill(1 / parchmentDropChance, 'Comma', { whole: true });
       case 39: // Parchment_Doubleprint - game: ParchmentDouble = ArmoryUpgBonus(39)/100, the *100 here cancels that
-        return String(notateNumber(armoryBonus(39), 'Small'));
+        return gameFill(armoryBonus(39), 'Small');
       case 40: // Parchment_Recycling - game: ParchmentRecycle = min(0.75, ArmoryUpgBonus(40)/100), *100 cancels
-        return String(notateNumber(Math.min(75, armoryBonus(40)), 'Small'));
+        return gameFill(Math.min(75, armoryBonus(40)), 'Small');
       case 42: { // Support_Camps - SupportEXP and SupportCollection share one formula
-        const supportMulti = stripApprox(String(notateNumber(1 + supportBonus / 100, 'MultiplierInfo')));
+        const supportMulti = gameFill(1 + supportBonus / 100, 'MultiplierInfo');
         return `${supportMulti}x_EXP_&_${supportMulti}x_Collection_Rate!`;
       }
       case 44: // Savage_Strongholds - game: "SavageCollection"
-        return stripApprox(String(notateNumber(5 * (1 + armoryBonus(69) / 100), 'MultiplierInfo')));
+        return gameFill(5 * (1 + armoryBonus(69) / 100), 'MultiplierInfo');
       case 50:
-        return commaNotation(totalStatz[1] * armoryBonus(50));
+        return gameFill(totalStatz[1] * armoryBonus(50), 'Comma');
       case 51:
-        return commaNotation(totalStatz[2] * armoryBonus(51));
+        return gameFill(totalStatz[2] * armoryBonus(51), 'Comma');
       case 53: // Tip-Top_'sources - game: CommaNotation(TotalStatz(3) * ArmoryUpgBonus(53))
-        return commaNotation(totalStatz[3] * armoryBonus(53));
+        return gameFill(totalStatz[3] * armoryBonus(53), 'Comma');
       case 52: // Experiential_Triumph
-        return commaNotation(Math.floor(Math.max(0, rgClassLevel - 1000) / 100) * armoryBonus(52));
+        return gameFill(Math.floor(Math.max(0, rgClassLevel - 1000) / 100) * armoryBonus(52), 'Comma');
       case 60: case 61: case 62: case 63: case 64: case 65: case 66: case 67:
         return militiaClearRate > 1e7
-          ? String(notateNumber(militiaClearRate, 'Big'))
-          : commaNotation(militiaClearRate);
+          ? gameFill(militiaClearRate, 'Big')
+          : gameFill(militiaClearRate, 'Comma');
       case 68: { // Kingdom_Sovereignty - next recruit, keyed off the upgrade's OWN level (one per recruit)
         const level = toNum(armoryLevels?.[68]);
         const { role: roleByLevel, world: worldByLevel } = gameTables.royalRecruitOrder;
@@ -885,7 +929,7 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
       case 79: { // Compounding_Outposting - the same OutpostROGbon this parser already exposes as
         // outpostStats.rogBonuses, just formatted inline for the tooltip.
         const selected = rogBonuses[selectedRogIndex];
-        const multiplierText = stripApprox(String(notateNumber(selected?.value ?? 1, 'MultiplierInfo')));
+        const multiplierText = gameFill(selected?.value ?? 1, 'MultiplierInfo');
         return `${multiplierText}x ${selected?.name ?? ''}`;
       }
       default:
@@ -919,7 +963,10 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
       cost: getArmoryUpgradeCost(slot, slotToId, armoryLevels, costReduction, account),
       costResourceIndex,
       costResourceRawName: costResourceIndex >= 0 ? `RGres${costResourceIndex}` : '',
-      description: applyBonusTokens(entry?.description, bonus, resolveArmoryDollarToken(index))
+      description: applyBonusTokens(entry?.description, bonus, resolveArmoryDollarToken(index)),
+      // The sentence before its fills, so the Armory's Next level row knows its unit
+      rawDescription: entry?.description,
+      nextLevelBonus: (level + 1) * toNum(entry?.bonusPerLevel)
     };
   });
 
@@ -940,7 +987,8 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     return {
       index,
       rawName,
-      description: applyBonusTokens(rawName, bonus),
+      // game: the statue panel's } is always MultiplierInfo
+      description: applyBonusTokens(rawName, bonus, null, true),
       level,
       bonus,
       baseBonus,
@@ -948,6 +996,11 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
       upgradeOdds: getRoyalStatueOdds(index, level),
       cost: 1, // game: "Statue_Cost"
       costItem: level === 0 ? `RGshard${index}` : 'RGenh',
+      // game: the statue panel's "You have: N" of its cost item (its marble at Lv 0, Parchments after), chest and
+      // inventories; Statue_CanAfford greys the button below the one-item cost
+      owned: calcTotalItemOwned((account as any)?.storage, characters, level === 0 ? `RGshard${index}` : 'RGenh'),
+      // Each statue goes with its marble (RGshard): "Leafy Marble" names the Leafy statue
+      marbleName: (items as any)?.[`RGshard${index}`]?.displayName,
       named: !/^\d+$/.test(rawName)
     };
   });
@@ -1156,7 +1209,7 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     const packed = `${mapRaw?.[11] ?? ''}`;
     const units = Array.from({ length: UNIT_SLOTS_MAX },
       (_, slot) => Math.round(toNum(packed.charAt(slot)) - UNIT_CHAR_OFFSET));
-    const slotCount = Math.min(6, 1 + expandedBarracks); // game: "OutpostUnitSlots"
+    const slotCount = getOutpostUnitSlots(expandedBarracks);
     const unitSlots = units.slice(0, slotCount);
     const unitCounts = ROYAL_UNIT_NAMES.map((_, type) =>
       units.filter((unit) => unit === type).length + passiveUnits[type]);
@@ -1176,14 +1229,14 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     const ptsLeft = Math.round(ptsTotal - ptsSpent);
 
     // game: "OutpostResourceRate" - the per-outpost half. OutpostLV_Bonuses(1,0) is a flat 5% per
-    // Advanced Logistics level; the Expanded Barracks multiplier only starts at level 6, caps at 5x.
+    // Advanced Logistics level; the Expanded Barracks multiplier only starts at level 7, caps at 5x.
     const resourceRate = globalResourceRate
       * (1 + ((200 + armoryBonus(1)) * (outpost.purified ? 1 : 0)) / 100)
       * (1 + (supportBonus * supports) / 100)
       * (1 + (5 * advancedLogistics) / 100)
       * (1 + (ranks[2] * armoryBonus(73)) / 100)
       * (1 + (unitSpecEffect[0] * unitCounts[0]) / 100)
-      * Math.min(5, 1 + (10 * Math.max(0, Math.round(expandedBarracks - 5))) / 100);
+      * getBarracksResourceMulti(expandedBarracks);
 
     // game: "OutpostRange" - OutpostLV_Bonuses(1,1) is 250 against a soft L/(L+100) curve.
     const rangeUncapped = 80
@@ -1242,11 +1295,11 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     const upgrades = OUTPOST_UPGRADE_NAMES.map((name, index) => {
       const level = levels[index];
       const cost = OUTPOST_UPGRADE_COSTS[index];
-      const barracksMulti = Math.min(5, 1 + (10 * Math.max(0, Math.round(level - 5))) / 100);
+      const barracksMulti = getBarracksResourceMulti(level);
       const effects = [
         [
           { value: `${Math.round(100 * barracksMulti) / 100}x`, label: 'Resource Collection Rate' },
-          { value: `${Math.min(6, 1 + level)}`, label: 'unit slots' }
+          { value: `${getOutpostUnitSlots(level)}`, label: 'unit slots' }
         ],
         [
           { value: `+${Math.round(5 * level)}%`, label: 'Resource Collection Rate' },
@@ -1455,10 +1508,15 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     deployments,
     raw,
     rawMaps,
+    // The stored amount of each resource as a number: past about 1e43 the game saves some as text ("6.05e+43"), and the
+    // Armory's cost line, handed the raw text, dropped its "have /" and its colour
+    resourceStorage: resourceStorage.map(toNum),
     armory: {
       upgrades,
       totalLevels: armoryTotalLevels,
       unlockedSlots,
+      // The total armory levels that open the next shelf, none once every shelf is open
+      nextShelfAt: unlockedSlots < slotToId.length ? toNum(shelfUnlockThresholds?.[unlockedSlots]) : null,
       // Display slot -> upgrade id. 69 slots for 83 upgrades: ids 5-8, 13-16, 34, 54, 64-67 have no
       // shelf (the world 5-8 unlocks and militias), so slot index is not the upgrade id.
       slotToId
@@ -1467,6 +1525,7 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
     statueFlair: {
       unlocked: flairUnlocked,
       maxLevel: statueFlairMaxLevel,
+      levelCap: STATUE_FLAIR_LEVEL_CAP,
       statues: statueFlair,
       marbleTotals: statueFlairMarbleTotals
     },
@@ -1492,6 +1551,7 @@ export const getRoyalGuardian = (idleonData: IdleonData, account: Account, chara
       marbleEarlyBoost,
       // What a kill actually rolls against: the per-world chance with the early-marble boost.
       marbleDropChanceEffective,
+      marbleShelfBought,
       royalRadius: ROYAL_RADIUS
     },
     resources: detailedResources,
@@ -1702,10 +1762,11 @@ export const isOutpostMapPurified = (account: Account, mapIndex: number): boolea
 const getStatueFlairCost = (index: number, level: number): number => 10 * (index + 1) * Math.pow(5, level);
 
 // Sums SF_costo per marble type over the statues still below each flair level.
-export const getStatueFlairMarbleTotals = (statues: StatueFlair[], getOwned: (costItem: string) => number = () => 0): StatueFlairMarbleTotal[] => {
+export const getStatueFlairMarbleTotals = (statues: StatueFlair[], getOwned: (costItem: string) => number = () => 0,
+                                           levelCap: number = STATUE_FLAIR_LEVEL_CAP): StatueFlairMarbleTotal[] => {
   const byShard = new Map<number, StatueFlairMarbleTotal>();
   for (const { index, level, maxLevel, shardIndex, costItem } of statues ?? []) {
-    if (level >= maxLevel) continue;
+    if (level >= levelCap) continue;
     const row = byShard.get(shardIndex) ?? {
       shardIndex,
       costItem,
@@ -1713,11 +1774,11 @@ export const getStatueFlairMarbleTotals = (statues: StatueFlair[], getOwned: (co
       // game: "SF_weOwn" reads _ItemsAndStorageOWNED, the same chest + inventory balance as Orblets.
       owned: getOwned(costItem),
       statuesLeft: 0,
-      tiers: Array(maxLevel).fill(0)
+      tiers: Array(levelCap).fill(0)
     };
-    row.statuesLeft++;
+    if (level < maxLevel) row.statuesLeft++;
     let cumulative = 0;
-    for (let tier = level; tier < maxLevel; tier++) {
+    for (let tier = level; tier < levelCap; tier++) {
       cumulative += getStatueFlairCost(index, tier);
       row.tiers[tier] += cumulative;
     }
