@@ -1,4 +1,4 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 8668c702cad8b23107c609c6575dcabb50ee6288.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { alertMeta, sectionMeta } from './alertMeta';
@@ -17,7 +17,7 @@ const labelOverrides = { p2wUpgrades: 'P2W Upgrades', killRoy: 'Killroy' };
 export const fallbackLabel = (name) => labelOverrides[name] ?? name?.camelToTitleCase();
 
 const isEdited = (edits, path) => Object.keys(edits).some((key) => key === path || key.startsWith(`${path}.`));
-const isOnOff = (option) => option.type !== 'input' && option.type !== 'array';
+const isOnOff = (option) => !['input', 'array', 'rules'].includes(option.type);
 
 const buildTracker = (configType, section, name, tracker, baseTracker, edits) => {
   const path = [configType, section, name].filter(Boolean).join('.');

@@ -1,4 +1,4 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 8668c702cad8b23107c609c6575dcabb50ee6288.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { migrateConfig } from '@utility/migrations';
@@ -6,7 +6,18 @@ import { migrateConfig } from '@utility/migrations';
 export const TRACKERS_SCHEMA = 2;
 
 // Old path -> new path, for when an option or tracker is renamed after R1.
-export const RENAMED_PATHS = {};
+export const RENAMED_PATHS = {
+  'account.World 5.hole.bravery': 'account.World 5.hole.braveryPercent',
+  'account.World 5.hole.justice': 'account.World 5.hole.justicePercent',
+  'account.World 5.hole.wisdom': 'account.World 5.hole.wisdomPercent'
+};
+
+// Renamed options whose number changed meaning (a reward multi became a %): only the on/off choice carries over.
+const VALUE_RESET_PATHS = new Set([
+  'account.World 5.hole.bravery',
+  'account.World 5.hole.justice',
+  'account.World 5.hole.wisdom'
+]);
 
 const CONFIG_TYPES = ['account', 'characters', 'timers'];
 
@@ -34,7 +45,23 @@ export const getTracker = (config, type, section, name) =>
   section ? config?.[type]?.[section]?.[name] : config?.[type]?.[name];
 
 const renameEdits = (edits) => Object.fromEntries(Object.entries(edits || {})
-  .map(([path, edit]) => [RENAMED_PATHS[path] ?? path, edit]));
+  .map(([path, edit]) => {
+    const { value, ...rest } = edit ?? {};
+    return [RENAMED_PATHS[path] ?? path, VALUE_RESET_PATHS.has(path) ? rest : edit];
+  }));
+
+// The same renames on a pre-R1 config, which holds whole options instead of edits.
+const renameLegacyOptions = (config) => {
+  forEachTracker(config, (path, tracker) => {
+    tracker?.options?.forEach((option) => {
+      const oldPath = `${path}.${option?.name}`;
+      const newPath = RENAMED_PATHS[oldPath];
+      if (!newPath) return;
+      option.name = newPath.slice(path.length + 1);
+      if (VALUE_RESET_PATHS.has(oldPath) && option.props) delete option.props.value;
+    });
+  });
+};
 
 const sameScalar = (a, b) => String(a ?? '') === String(b ?? '');
 
@@ -81,6 +108,8 @@ export const diffTrackers = (base, config) => {
         const changed = Object.keys(baseValue || {})
           .filter((key) => key in (value || {}) && Boolean(value[key]) !== Boolean(baseValue[key]));
         if (changed.length) edit.value = Object.fromEntries(changed.map((key) => [key, Boolean(value[key])]));
+      } else if (baseOption.type === 'rules') {
+        if (value !== undefined && JSON.stringify(value) !== JSON.stringify(baseValue)) edit.value = value;
       } else if (baseOption.props && value !== undefined && !sameScalar(value, baseValue)) {
         edit.value = value;
       }
@@ -130,6 +159,7 @@ const seedNewOptions = (edits) => {
 
 export const convertLegacyTrackers = (base, legacy) => {
   const migrated = migrateConfig(base, structuredClone(legacy));
+  renameLegacyOptions(migrated);
   const edits = diffTrackers(base, migrated);
   dropUnderOffTrackers(base, migrated, edits);
   seedNewOptions(edits);
