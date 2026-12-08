@@ -1,4 +1,4 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 8668c702cad8b23107c609c6575dcabb50ee6288.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { differenceInHours, differenceInMinutes, isPast } from 'date-fns';
@@ -9,13 +9,15 @@ import { isMeditatingOnClaim } from '@parsers/world-5/divinity';
 import {
   checkCharClass,
   CLASSES,
+  getBaseTalentBonus,
   getTalentBonus,
   getTalentBonusIfActive,
   isBookEligibleTalent,
   relevantTalents
 } from '../../parsers/talents';
 import { getAllTools } from '../../parsers/items';
-import { cleanUnderscore } from '@utility/helpers';
+import { cleanUnderscore, formatNum } from '@utility/helpers';
+import { OPT } from '@parsers/accountOptions';
 
 export const anvilAlerts = (account, characters, character, lastUpdated, options) => {
   const alerts = {};
@@ -61,14 +63,15 @@ export const anvilAlerts = (account, characters, character, lastUpdated, options
 export const worshipAlerts = (account, characters, character, lastUpdated, options) => {
   const alerts = {};
   if (!account?.finishedWorlds?.World2) return alerts;
-  if (options?.worship?.unendingEnergy?.checked) {
-    const timePassed = new Date().getTime() + (character?.afkTime - lastUpdated);
-    const minutes = differenceInMinutes(new Date(), new Date(timePassed));
-    if (minutes >= 5) {
-      const hasUnendingEnergy = character?.activePrayers?.find(({ name }) => name === 'Unending_Energy');
-      const hours = differenceInHours(new Date(), new Date(timePassed));
-      alerts.unendingEnergy = hasUnendingEnergy && hours > 10;
-    }
+  const timePassed = new Date().getTime() + (character?.afkTime - lastUpdated);
+  const isAfk = differenceInMinutes(new Date(), new Date(timePassed)) >= 5;
+  if (options?.worship?.unendingEnergy?.checked && isAfk) {
+    const hasUnendingEnergy = character?.activePrayers?.find(({ name }) => name === 'Unending_Energy');
+    const hours = differenceInHours(new Date(), new Date(timePassed));
+    alerts.unendingEnergy = hasUnendingEnergy && hours > 10;
+  }
+  if (options?.worship?.ruckSack?.checked && isAfk) {
+    alerts.ruckSack = character?.activePrayers?.some(({ name }) => name === 'Ruck_Sack');
   }
   if (options?.worship?.chargeOverdue?.checked) {
     const fivePercent = 5 * character?.worship?.maxCharge / 100;
@@ -90,7 +93,7 @@ export const trapsAlerts = (account, characters, character, lastUpdated, options
     alerts.missingTraps = traps?.length < Math.min(maxTraps, 8);
   }
   if (options?.traps?.trapsOverdue?.checked) {
-    alerts.trapsOverdue = account?.traps?.[character?.playerId].some((slot) => isPast(slot?.timeLeft));
+    alerts.trapsOverdue = account?.traps?.[character?.playerId]?.some((slot) => isPast(slot?.timeLeft));
   }
   return alerts;
 }
@@ -113,7 +116,7 @@ export const questsAlerts = (account, characters, character, lastUpdated, option
 export const alchemyAlerts = (account, characters, character, lastUpdated, options) => {
   const alerts = {};
   if (options?.alchemy?.missingBubbles?.checked) {
-    const arenaWave = account?.accountOptions?.[89];
+    const arenaWave = account?.accountOptions?.[OPT.highestArenaWave];
     const waveReqs = randomList?.[53];
     const arenaBonusUnlock = isArenaBonusActive(arenaWave, waveReqs, 11);
     const maxEquippedBubbles = arenaBonusUnlock ? 3 : 2;
@@ -182,11 +185,13 @@ export const talentsAlerts = (account, characters, character, lastUpdated, optio
       alerts.superTalentLeftToSpend = superTalentLeftToSpend;
     }
   }
+  const ignored = options?.talents?.ignoredTalents?.checked ? options.talents.ignoredTalents.props?.value : null;
+  const notIgnored = ({ name }) => !ignored?.[name];
   if (options?.talents?.unmaxedTalents?.checked) {
-    alerts.unmaxedTalents = getUnmaxedTalents(character);
+    alerts.unmaxedTalents = getUnmaxedTalents(character).filter(notIgnored);
   }
   if (options?.talents?.libraryUpgradableTalents?.checked) {
-    alerts.libraryUpgradableTalents = getLibraryUpgradableTalents(character);
+    alerts.libraryUpgradableTalents = getLibraryUpgradableTalents(character).filter(notIgnored);
   }
   return alerts;
 }
@@ -196,10 +201,16 @@ export const talentsAlerts = (account, characters, character, lastUpdated, optio
 const getRealTalents = (character) => character?.flatTalents?.filter(({ skillIndex, name, maxLevel }) =>
   name && maxLevel > 0 && Number.isFinite(Number(skillIndex))) || [];
 
-// Talents with points left to spend - the white tier of the Talents page level color legend.
-const getUnmaxedTalents = (character) => getRealTalents(character)
-  .filter(({ baseLevel, maxLevel }) => baseLevel < maxLevel)
-  .map(({ name, skillIndex, baseLevel, maxLevel }) => ({ name, skillIndex, level: baseLevel, target: maxLevel }));
+// Talents below their cap on a tab that still has talent points to spend - the white tier of the
+// Talents page level color legend.
+const getUnmaxedTalents = (character) => {
+  const spendableTalents = new Set(Object.values(character?.talents || {})
+    .filter((_, tab) => !character?.talentPointsLeft || character.talentPointsLeft[tab] > 0)
+    .flatMap(({ orderedTalents }) => orderedTalents?.map(({ skillIndex }) => skillIndex) || []));
+  return getRealTalents(character)
+    .filter(({ skillIndex, baseLevel, maxLevel }) => baseLevel < maxLevel && spendableTalents.has(skillIndex))
+    .map(({ name, skillIndex, baseLevel, maxLevel }) => ({ name, skillIndex, level: baseLevel, target: maxLevel }));
+}
 
 // Talents already at their cap that a Talent Book Library book could raise further - the blue tier
 // of the level color legend.
@@ -272,6 +283,32 @@ export const hasAvailableToolUpgrade = (character) => {
     return alerts;
   }, []);
 }
+// The skills the Maestro's Right Hand of Action talent boosts. A character gets it only while its level there is below
+// the Maestro's (getMaestroHand), so any character level with or above the Maestro gets nothing in that skill.
+const RIGHT_HAND_SKILLS = ['mining', 'chopping', 'fishing', 'catching', 'trapping', 'worship'];
+export const rightHandAlerts = (account, characters, character, lastUpdated, options) => {
+  if (!options.rightHand?.checked) return null;
+  // The game reads the last Maestro in the character list, as getMaestroHand does
+  const maestro = characters?.filter((char) => checkCharClass(char?.class, CLASSES.Maestro))?.at(-1);
+  if (!maestro || maestro.name !== character?.name || !getBaseTalentBonus(maestro?.flatTalents, 'RIGHT_HAND_OF_ACTION')) return null;
+  const levelIn = (char, skill) => char?.skillsInfo?.[skill]?.level ?? 0;
+  const behind = RIGHT_HAND_SKILLS.flatMap((skill) => {
+    const own = levelIn(maestro, skill);
+    const best = characters.filter((char) => char?.name !== maestro.name)
+      .reduce((top, char) => (levelIn(char, skill) > (top?.level ?? -1) ? { name: char.name, level: levelIn(char, skill) } : top), null);
+    return best && best.level >= own ? [{ skill, own, best }] : [];
+  });
+  return behind.length ? { skills: behind } : null;
+};
+
+// A character with no god linked while the account has gods unlocked: it gets no minor link bonus
+export const divinityLinkAlert = (account, characters, character, lastUpdated, options) => {
+  if (!options.divinityLink?.checked) return null;
+  if (!account?.divinity?.unlocked || !(account?.divinity?.unlockedDeities > 0)) return null;
+  const slot = Number(account?.divinity?.linkedDeities?.[character?.playerId]);
+  return Number.isFinite(slot) && slot < 0 ? { unlinked: true } : null;
+};
+
 export const getDivinityAlert = (account, characters, character, lastUpdated, options) => {
   if (!options.divinityStyle.checked) return null;
   const isMeditating = isMeditatingOnClaim(character, account);
@@ -340,11 +377,19 @@ export const bagsAlerts = (account, characters, character, lastUpdated, options)
   }
   return alerts;
 };
+// The character's food rule lists the foods it should have; any other equipped food is named.
+export const foodAlert = (account, characters, character, lastUpdated, options) => {
+  if (!options?.food?.foodRules?.checked) return null;
+  const rule = (options.food.foodRules.props?.value ?? []).find(({ characters: names }) => names?.includes(character?.name));
+  if (!rule?.foods?.length) return null;
+  const extra = (character?.food ?? []).filter(({ rawName }) => rawName && rawName !== 'Blank' && !rule.foods.includes(rawName));
+  return extra.length ? { offRule: extra } : null;
+};
 export const cardsAlert = (account, characters, character, lastUpdated, options) => {
   const alerts = {}
   if (options?.cards?.cardSet?.checked) {
     const equippedCardSet = character?.cards?.cardSet;
-    const cardSetEffect = cleanUnderscore(equippedCardSet?.effect).replace('{', '');
+    const cardSetEffect = cleanUnderscore(equippedCardSet?.effect?.replace('{', formatNum(equippedCardSet?.bonus)));
     const dbWithWraith = checkCharClass(character?.class, CLASSES.Death_Bringer) && character?.activeBuffs?.find(({ name }) => name === 'WRAITH_FORM') !== -1;
     if (character?.level >= 50 && equippedCardSet?.rawName === 'CardSet0') {
       alerts.cardSet = {
@@ -359,7 +404,9 @@ export const cardsAlert = (account, characters, character, lastUpdated, options)
         text: `${character.name} is fighting but has skilling card set (${cardSetEffect})`
       };
     }
+    // No card set touches divinity gains (EXP uses AllSkillxpMULTI, efficiency is a flat 100)
     else if (character.afkType !== 'FIGHTING' && character.afkType !== 'Nothing' && character.afkType !== 'Paying_Respect'
+      && character.afkType !== 'DIVINITY'
       && (equippedCardSet?.rawName === 'CardSet4'
         || equippedCardSet?.rawName === 'CardSet6'
         || equippedCardSet?.rawName === 'CardSet8'

@@ -1,7 +1,7 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 8668c702cad8b23107c609c6575dcabb50ee6288.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
-import { lavaLog2, notateNumber } from '@utility/helpers';
+import { gameFill, lavaLog2 } from '@utility/helpers';
 import { getSchematicBonus } from '@parsers/world-5/caverns/the-well';
 import {
   applyMonumentFountain,
@@ -9,8 +9,10 @@ import {
   getMonumentAfkReq,
   getMonumentBonus,
   getMonumentHourBonus,
+  getMonumentMaxLinearMulti,
   getMonumentMultiReward,
   getMonumentMultiplier,
+  getMonumentTimeToReady,
   getAllMonumentsBonusLvs
 } from '@parsers/world-5/caverns/bravery';
 import { holesInfo } from '@website-data';
@@ -19,7 +21,8 @@ import { getStudyBonus } from '@parsers/world-5/hole';
 export const getJustice = (holesObject: any, accountData: any) => {
 
   const rewardMulti = getMonumentMultiReward(holesObject, 1, accountData) || 0;
-  const timeForNextFight = 72E3 * (1 - rewardMulti);
+  const maxLinearMulti = getMonumentMaxLinearMulti(holesObject, 1, accountData);
+  const timeForNextFight = getMonumentTimeToReady(holesObject, 1, accountData);
   const hours = holesObject?.braveryMonument?.[2] || 0;
   const hoursRewards = holesInfo?.[31]?.slice(8, 16);
   const hoursBreakpoints = holesInfo?.[30]?.map((hours: any, index: any) => ({
@@ -43,7 +46,7 @@ export const getJustice = (holesObject: any, accountData: any) => {
         description: description.replace(/_/g, ' ')
           .replace(/\|/g, ' ')
           .replace('{', Math.round(bonus))
-          .replace('}', notateNumber(1 + bonus / 100, 'MultiplierInfo')),
+          .replace('}', gameFill(1 + bonus / 100, 'MultiplierInfo')),
         level,
         bonus,
         scalingValue,
@@ -56,6 +59,7 @@ export const getJustice = (holesObject: any, accountData: any) => {
   const bonusLvsMultiplier = getAllMonumentsBonusLvs(accountData);
   return {
     rewardMulti,
+    maxLinearMulti,
     hours,
     hoursRewards,
     hoursBreakpoints,

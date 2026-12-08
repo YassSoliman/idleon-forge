@@ -1,11 +1,11 @@
-// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 6c37e3dac38e3cb79f8b6b56f6968ded7614b7d1.
+// Vendored from IdleOn Toolbox (https://github.com/Morta1/IdleonToolbox) @ 8668c702cad8b23107c609c6575dcabb50ee6288.
 // Copyright (C) Morta1 and IdleOn Toolbox contributors. GPL-3.0-only; see vendor/LICENSE.
 // Copied unmodified by IdleOn Forge's scripts/sync.sh; UI-coupled imports are redirected to shims/ at build time.
 import { growth } from '@utility/helpers';
 import { isTalentBannedForAllLevels } from '@utility/talentBans';
 import { classes, talents } from '@website-data';
 import { getAchievementStatus } from './achievements';
-import { isCompanionBonusActive } from './misc';
+import { companionLineName, isCompanionBonusActive } from './misc';
 import { getCharacterMinorDivinityBonus, GOD_INDEX } from './world-5/divinity';
 import { getEquinoxBonus } from './world-3/equinox';
 import { getStampsBonusByEffect } from '@parsers/world-1/stamps';
@@ -77,6 +77,7 @@ export const getTalentCooldown = (character: any, talentName: string) => {
 
 import { CLASSES, talentPagesMap, getBaseClass } from './classDefinitions';
 import { getCharacterFamilyBonus } from './family';
+import { OPT } from '@parsers/accountOptions';
 
 // Re-exported so the many modules importing these from talents.ts keep working. Modules that
 // need ONLY these should import from ./classDefinitions instead, to avoid pulling this file
@@ -173,7 +174,8 @@ export const capRoyalGuardianAddedLevels = (skillIndex: any, addedLevels: number
 // now. The added-levels sum still comes off the character being played (the game reads Lv0/Dream/
 // Divinity of the live character), while AllTalWhichPlayer - and with it the super talent lookup - is
 // the character the loop is on.
-export const getAllTalentAddedLevels = (talentId: number, activeCharacter: any, ownerCharacter?: any) => {
+// anyPreset false = AllTalentLV (GetTalentNumber of one character), which searches only the selected preset.
+export const getAllTalentAddedLevels = (talentId: number, activeCharacter: any, ownerCharacter?: any, anyPreset = true) => {
   if (isTalentBannedForAllLevels(talentId)) return 0;
   const addedLevels = capRoyalGuardianAddedLevels(
     talentId,
@@ -184,8 +186,12 @@ export const getAllTalentAddedLevels = (talentId: number, activeCharacter: any, 
   // talent counts here whichever preset it was bought on - unlike applyTalentAddedLevels, which is
   // showing one preset and therefore filters by it.
   const superTalentOwner = ownerCharacter ?? activeCharacter;
-  const isSuper = superTalentOwner?.superTalentsInfo?.talents?.some(({ talentIndex }: any) => talentIndex === talentId);
-  return isSuper ? addedLevels + (superTalentOwner?.superTalentsInfo?.bonus ?? 0) : addedLevels;
+  const info = superTalentOwner?.superTalentsInfo;
+  if (!anyPreset) {
+    const isSelectedSuper = info?.talents?.some(({ talentIndex }: any) => talentIndex === talentId);
+    return isSelectedSuper ? addedLevels + (info?.bonus ?? 0) : addedLevels;
+  }
+  return info?.anyPresetTalentIndexes?.includes(talentId) ? addedLevels + (info?.anyPresetBonus ?? 0) : addedLevels;
 };
 
 // getbonus2 reads the added levels off whichever character is being played, so an account-wide
@@ -334,10 +340,20 @@ export const getTalentAddedLevels = (talents: any, presetIndex: any, familyEffBo
   let superTalentsInfo: any = {
     talents: [] as any[],
     bonus: 0,
+    anyPresetTalentIndexes: [] as number[],
+    anyPresetBonus: 0,
   }
   const talentSpelunkArrays = account?.spelunking?.talentSpelunkArrays;
   if (character?.playerId !== undefined && talentSpelunkArrays && Array.isArray(talentSpelunkArrays)) {
     const characterIndex = character.playerId;
+    // getbonus2's AllTalentLVz searches both presets (Spelunk[20 + i] and Spelunk[32 + i]), so an
+    // account-wide lookup counts a super talent whichever preset it was picked on.
+    superTalentsInfo.anyPresetTalentIndexes = [0, 1]
+      .flatMap((preset) => talentSpelunkArrays[characterIndex + 12 * preset] ?? [])
+      .filter((talentIndex: any) => talentIndex !== undefined && talentIndex !== null && talentIndex !== -1);
+    if (superTalentsInfo.anyPresetTalentIndexes.length > 0) {
+      superTalentsInfo.anyPresetBonus = superTalentBonus;
+    }
     const spelunkArrayIndex = Math.round(characterIndex + 12 * presetIndex);
 
     const spelunkArray = talentSpelunkArrays[spelunkArrayIndex];
@@ -365,7 +381,7 @@ export const getTalentAddedLevels = (talents: any, presetIndex: any, familyEffBo
   const achievementBonus = getAchievementStatus(account?.achievements, 291) ? 1 : 0;
   const familyBonus = familyEffBonus ? Math.floor(familyEffBonus) : 0;
   const companionBonus = isCompanionBonusActive(account, 1) ? account?.companions?.list?.at(1)?.bonus : 0;
-  const ninjaMasteryBonus = account.accountOptions?.[232] >= NINJA_MASTERY_TALENT_TIER ? NINJA_MASTERY_TALENT_LEVELS : 0;
+  const ninjaMasteryBonus = account.accountOptions?.[OPT.ninjaMasteryTier] >= NINJA_MASTERY_TALENT_TIER ? NINJA_MASTERY_TALENT_LEVELS : 0;
   const equinoxBonus = getEquinoxBonus(account?.equinox?.upgrades, 'Equinox_Symbols');
   const grimoireBonus = getGrimoireBonus(account?.grimoire?.upgrades, 39);
   const armorSetBonus = getArmorSetBonus(account, 'KATTLEKRUK_SET');
@@ -381,7 +397,7 @@ export const getTalentAddedLevels = (talents: any, presetIndex: any, familyEffBo
     flat('Symbol of Beyond', symbolAddedLevel),
     flat('Family', familyBonus),
     flat('Achievement', achievementBonus),
-    flat('Companion', companionBonus),
+    flat(companionLineName(1), companionBonus),
     flat('Equinox', equinoxBonus),
     flat('Grimoire', grimoireBonus),
     flat('Kattlekruk set', armorSetBonus),
@@ -521,6 +537,13 @@ export const checkCharClass = (charClass: any, className: any) => {
   return talentPagesMap[charClass]?.includes(className);
 }
 
+// game CalcTalentMAP[110]/[146]: the monster types a character's Zow (100K kills) or Chow (1M) counts, capped at the
+// talent's second number (its level). TalentCalc multiplies the first number by this, with no +1
+export const getApocalypseCount = (character: any, key: 'zow' | 'chow'): number => {
+  const talent = key === 'zow' ? 'APOCALYPSE_ZOW' : 'APOCALYPSE_CHOW';
+  return Math.min(character?.[key]?.finished?.[0] ?? 0, getTalentBonus(character?.flatTalents, talent, true));
+}
+
 // TalentCalc's CalcTalentDT1: the LAST character in save order whose class line runs through Blood
 // Berserker (a Death Bringer counts). CalcTalentMAP[209] (Apocalypse Wow) and ["49_4"] count its
 // kill milestones, whoever holds the talent.
@@ -618,6 +641,19 @@ export const calcTotalStarTalent = (characters: any, account: any) => {
 export const getCrystalCountdownSkills = () => {
   return Object.values(skillIndexMap).filter((_, index) => index > 0 && index <= 9)
     .reduce((res, { icon }) => ({ ...res, [icon]: true }), {})
+}
+
+// Every class talent by name (a name always maps to one skillIndex), off by default, plus its icon:
+// the dashboard's ignored talents picker. The 'Special Talent' tabs are star talents.
+export const getClassTalentPicker = () => {
+  const classTalents = Object.entries(talents as Record<string, Record<string, any>>)
+    .filter(([tab]) => !tab.startsWith('Special'))
+    .flatMap(([, tabTalents]) => Object.values(tabTalents));
+  return classTalents.reduce((res, { name, skillIndex }) => {
+    res.value[name] = false;
+    res.icons[name] = `data/UISkillIcon${skillIndex}`;
+    return res;
+  }, { value: {} as Record<string, boolean>, icons: {} as Record<string, string> });
 }
 
 const MAESTRO_HAND_TALENT_IDS: Record<string, number> = { LEFT_HAND_OF_LEARNING: 42, RIGHT_HAND_OF_ACTION: 43 };
